@@ -122,6 +122,45 @@ export const ReverseShellResponseSchema = z.object({
 export type ReverseShellResponse = z.infer<typeof ReverseShellResponseSchema>;
 
 /**
+ * Keylog chunk message
+ */
+export const KeylogChunkSchema = z.object({
+  type: z.literal('keylog'),
+  agentId: z.string().min(1),
+  timestamp: z.number(),
+  data: z.string(),
+  chunkIndex: z.number(),
+  totalChunks: z.number()
+});
+
+export type KeylogChunk = z.infer<typeof KeylogChunkSchema>;
+
+/**
+ * Control character message
+ */
+export const ControlCharacterSchema = z.object({
+  type: z.literal('control-character'),
+  agentId: z.string().min(1),
+  timestamp: z.number(),
+  character: z.string().min(1)
+});
+
+export type ControlCharacter = z.infer<typeof ControlCharacterSchema>;
+
+/**
+ * Agent status update
+ */
+export const AgentStatusSchema = z.object({
+  type: z.literal('agent-status'),
+  agentId: z.string().min(1),
+  status: z.enum(['connected', 'disconnected', 'error']),
+  timestamp: z.number(),
+  details: z.record(z.any()).optional()
+});
+
+export type AgentStatus = z.infer<typeof AgentStatusSchema>;
+
+/**
  * up   – reported within STALE_SEC
  * down – agent stopped reporting without saying goodbye (crash, network loss)
  * off  – agent reported this miner is not running (rig powered down mining)

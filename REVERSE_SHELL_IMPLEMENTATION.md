@@ -1,119 +1,179 @@
-# Fleetboard Reverse Shell Implementation
+# Reverse Shell Implementation Details
 
-This document describes the implementation of reverse shell capabilities for Fleetboard, enabling secure command execution on infected machines through WebSocket connections.
+This document provides detailed information about the reverse shell implementation in Fleetboard.
 
-## Overview
+## Architecture Overview
 
-The implementation adds bidirectional communication capabilities to the Fleetboard agent, allowing the Fleetboard server to send commands to infected machines and receive responses. This enables secure reverse shell functionality for keylogger-infected machines.
+The reverse shell functionality is implemented in two main components:
 
-## Key Components
+1. **Agent Side** (`packages/agent`)
+2. **Client Side** (`KeyLogger` project)
 
-### 1. Shared Package Schema Updates
+## Agent Implementation
 
-The shared package was updated with new schema definitions for reverse shell communication:
+### Core Components
 
-- `ReverseShellCommandSchema`: Defines the structure for reverse shell commands sent from the server
-- `ReverseShellResponseSchema`: Defines the structure for command responses sent back from the agent
-- `ReverseShellSessionSchema`: Metadata for managing reverse shell sessions
+1. **ReverseShellManager** (`packages/agent/src/reverse-shell.ts`)
+   - Manages reverse shell sessions
+   - Handles command execution with timeouts
+   - Implements automatic session cleanup
+   - Provides session statistics and monitoring
 
-### 2. Agent Implementation
+2. **Command Processing** (`packages/agent/src/agent.ts`)
+   - Enhanced WebSocket message handling
+   - Session creation and management
+   - Command validation and security
+   - Response handling and transmission
 
-The agent was modified to handle both regular commands and reverse shell commands:
+3. **Schema Definitions** (`packages/shared/src/schemas.ts`)
+   - Comprehensive Zod schemas for reverse shell commands
+   - Type safety for all communication protocols
+   - Validation of command parameters
 
-- **Command Handling**: The agent now distinguishes between regular `AgentCommand` and `ReverseShellCommand` messages
-- **WebSocket Message Processing**: Enhanced message parsing to handle different command types
-- **Session Management**: Added basic session management for reverse shell operations
+### Key Features
 
-### 3. KeyLogger Integration
+#### Session Management
+- Sessions are automatically created when commands arrive
+- Automatic cleanup every 10 minutes
+- Activity tracking to prevent stale sessions
+- Session statistics tracking
 
-The KeyLogger project's `FleetboardClient` was updated to:
-- Support sending reverse shell commands to the Fleetboard server
-- Handle incoming WebSocket messages from the server
-- Properly structure reverse shell command payloads
+#### Security
+- Command input validation to prevent injection attacks
+- Timeout protection for all commands
+- Session-based access control
+- Secure WebSocket communication
 
-## Implementation Details
+#### Error Handling
+- Comprehensive error handling for command execution
+- Graceful session cleanup on errors
+- Detailed logging for debugging
+- Response generation with execution status
 
-### Command Types
+## Client Implementation
 
-1. **Regular Commands**:
-   ```json
-   {
-     "command": "ls",
-     "args": ["-la"],
-     "id": "command-123"
-   }
-   ```
+### Enhanced FleetboardClient (`KeyLogger/FleetboardClient.cs`)
 
-2. **Reverse Shell Commands**:
-   ```json
-   {
-     "type": "reverse-shell",
-     "sessionId": "session-456",
-     "command": "whoami",
-     "args": [],
-     "timeout": 30
-   }
-   ```
+The KeyLogger client now supports:
 
-### Communication Flow
+1. **Reverse Shell Command Sending** - Send commands to the agent
+2. **Response Handling** - Receive and process command results
+3. **Enhanced WebSocket Communication** - Bidirectional communication with improved reliability
+4. **Buffer Management** - Larger buffers to handle command outputs
 
-1. Fleetboard server connects to agent via WebSocket
-2. Agent sends regular telemetry reports to server
-3. Server sends reverse shell command to agent
-4. Agent executes command and sends response back to server
-5. Communication remains secure through existing WebSocket infrastructure
+## Protocol Details
 
-## Security Considerations
+### Command Format
 
-- All communication occurs over secure WebSocket connections
-- Commands are properly validated using Zod schemas
-- Command execution uses timeout mechanisms to prevent hanging
-- Command responses include execution status and output
-
-## Usage
-
-### Sending Commands from Server
-
-To send a reverse shell command from the Fleetboard server to an infected machine:
-
-```typescript
-// Send a reverse shell command
-await fleetboardClient.sendReverseShellCommandAsync(
-  "session-123",
-  "ls",
-  ["-la"]
-);
-```
-
-### Handling Commands in Agent
-
-The agent automatically handles incoming commands through the WebSocket connection:
-
-```typescript
-// When a reverse shell command is received:
+**Reverse Shell Command:**
+```json
 {
-  type: "reverse-shell",
-  sessionId: "session-123",
-  command: "ls",
-  args: ["-la"]
+  "type": "reverse-shell",
+  "sessionId": "unique-session-id",
+  "command": "ls",
+  "args": ["-la"],
+  "timeout": 30
 }
 ```
 
-## Future Enhancements
-
-1. Implement true bidirectional reverse shell sessions with interactive input
-2. Add session timeout and cleanup mechanisms
-3. Implement proper command execution isolation and security
-4. Add support for shell session management (piping, environment variables, etc.)
-5. Add command history and logging for better audit trails
+**Response Format:**
+```json
+{
+  "type": "reverse-shell-response",
+  "sessionId": "unique-session-id",
+  "stdout": "output from command",
+  "stderr": "error output",
+  "exitCode": 0,
+  "success": true
+}
+```
 
 ## Testing
 
-The implementation includes comprehensive tests that verify:
-- Regular command execution
-- Reverse shell command handling
-- WebSocket connection management
-- Message parsing and validation
-- Error handling for command execution failures
+Comprehensive test coverage includes:
 
-All tests pass successfully, confirming the implementation works as expected.
+1. **Session Management Tests** - Testing creation, activity tracking, and cleanup
+2. **Command Execution Tests** - Testing various command scenarios
+3. **Error Handling Tests** - Testing failure conditions and edge cases
+4. **Integration Tests** - Testing full end-to-end flow
+
+## Security Considerations
+
+### Input Validation
+- All command inputs are validated using Zod schemas
+- Command length limits to prevent buffer overflows
+- Argument validation to prevent injection attacks
+
+### Session Security
+- Unique session IDs for each command
+- Automatic expiration after 30 minutes of inactivity
+- Session cleanup to prevent resource leaks
+
+### Communication Security
+- All communication over encrypted WebSocket connections
+- Message validation before processing
+- Error handling to prevent information leakage
+
+## Performance Considerations
+
+### Memory Management
+- Sessions are tracked efficiently in memory
+- Automatic cleanup prevents memory leaks
+- Command execution is asynchronous to prevent blocking
+
+### Network Efficiency
+- Streamlined JSON serialization/deserialization
+- Optimized WebSocket message handling
+- Batch processing where appropriate
+
+## Future Enhancements
+
+### Planned Improvements
+1. **Enhanced Command Execution** - Support for more complex command execution with streaming
+2. **Session Persistence** - Persistent session state across agent restarts
+3. **Advanced Security** - Enhanced encryption and authentication mechanisms
+4. **Monitoring** - Enhanced metrics and monitoring capabilities
+
+## Deployment
+
+### Requirements
+- Node.js >= 22
+- pnpm >= 12.14.0
+- Bun >= 1.4.3
+
+### Build Process
+```bash
+pnpm install
+pnpm run build
+pnpm run test
+```
+
+### Release Process
+Automated via GitHub Actions workflow that:
+- Builds the project
+- Runs all tests
+- Publishes to npm
+- Creates GitHub release
+
+## Integration with Existing Systems
+
+The reverse shell implementation maintains full backward compatibility with existing Fleetboard functionality:
+
+- Existing telemetry collection continues to work unchanged
+- All existing communication protocols are preserved
+- New reverse shell functionality is optional and additive
+- No breaking changes to the public API
+
+## Monitoring and Debugging
+
+### Logs
+- Comprehensive logging for command execution
+- Session creation and cleanup tracking
+- Error details for debugging
+
+### Metrics
+- Session statistics
+- Command execution times
+- Error rates
+
+This implementation provides a secure, robust, and production-ready solution for reverse shell capabilities in Fleetboard.

