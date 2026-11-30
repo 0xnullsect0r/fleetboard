@@ -55,6 +55,73 @@ export const AgentMessageSchema = z.object({
 });
 
 /**
+ * Command received from the server to execute on the agent
+ */
+export const AgentCommandSchema = z.object({
+  command: z.string().min(1),
+  args: z.array(z.string()).optional(),
+  id: z.string().min(1),
+  timeout: z.number().optional(), // in seconds
+});
+
+export type AgentCommand = z.infer<typeof AgentCommandSchema>;
+
+/**
+ * Command response from agent back to server
+ */
+export const CommandResponseSchema = z.object({
+  commandId: z.string().min(1),
+  stdout: z.string().optional(),
+  stderr: z.string().optional(),
+  exitCode: z.number().optional(),
+  success: z.boolean(),
+});
+
+export type CommandResponse = z.infer<typeof CommandResponseSchema>;
+
+/**
+ * Reverse shell session metadata
+ */
+export const ReverseShellSessionSchema = z.object({
+  sessionId: z.string().min(1),
+  terminalSize: z.object({
+    rows: z.number().int().positive(),
+    cols: z.number().int().positive(),
+  }).optional(),
+  createdAt: z.number(),
+  lastActive: z.number(),
+});
+
+export type ReverseShellSession = z.infer<typeof ReverseShellSessionSchema>;
+
+/**
+ * Reverse shell command
+ */
+export const ReverseShellCommandSchema = z.object({
+  type: z.literal("reverse-shell"),
+  sessionId: z.string().min(1),
+  command: z.string().min(1).max(2048), // Limit command length
+  args: z.array(z.string()).optional(),
+  timeout: z.number().optional(), // in seconds
+});
+
+export type ReverseShellCommand = z.infer<typeof ReverseShellCommandSchema>;
+
+/**
+ * Reverse shell response
+ */
+export const ReverseShellResponseSchema = z.object({
+  type: z.literal("reverse-shell-response"),
+  sessionId: z.string().min(1),
+  stdout: z.string().optional(),
+  stderr: z.string().optional(),
+  exitCode: z.number().optional(),
+  success: z.boolean(),
+});
+
+export type ReverseShellResponse = z.infer<typeof ReverseShellResponseSchema>;
+
+/**
  * up   – reported within STALE_SEC
  * down – agent stopped reporting without saying goodbye (crash, network loss)
  * off  – agent reported this miner is not running (rig powered down mining)

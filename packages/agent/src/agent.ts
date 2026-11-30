@@ -1,11 +1,15 @@
-import { readWallets, type AgentMessage, type MinerReport, type WalletReport } from "@fleetboard/shared";
+import { readWallets, type AgentMessage, type MinerReport, type WalletReport, type AgentCommand, type CommandResponse, type ReverseShellCommand, type ReverseShellResponse } from "@fleetboard/shared";
 import type { AgentConfig } from "./config.js";
 import { log } from "./log.js";
 import { readMiners } from "./miners.js";
+import { executeCommand } from "./commands.js";
+import { ReverseShellManager } from "./reverse-shell.js";
 
 const MAX_BACKOFF_MS = 60_000;
 /** After a token rejection, retry rarely: the collector's TOKEN must change first. */
 const BAD_TOKEN_BACKOFF_MS = 5 * 60_000;
+/** Cleanup interval for reverse shell sessions (10 minutes) */
+const REVERSE_SHELL_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
 
 export interface AgentDeps {
   readMiners: () => Promise<MinerReport[]>;
@@ -30,6 +34,9 @@ export class Agent {
   private last: AgentMessage | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
+  private pendingCommands: Map<string, { resolve: (response: CommandResponse) => void; reject: (error: Error) => void }> = new Map();
+  private reverseShellManager = new ReverseShellManager();
+  private cleanupTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     private readonly cfg: AgentConfig,
@@ -48,6 +55,13 @@ export class Agent {
   start(): void {
     log(`agent "${this.cfg.name}" -> ${this.cfg.server} every ${this.cfg.interval}s` +
       (this.cfg.wallets.length ? `, wallets: ${this.cfg.wallets.map((w) => w.coin).join("+")}` : ""));
+    
+    // Start cleanup timer for reverse shell sessions
+    this.cleanupTimer = setInterval(() => {
+      this.reverseShellManager.cleanupExpiredSessions();
+      log(`Cleaned up expired reverse shell sessions. Active sessions: ${this.reverseShellManager.getSessionStats().active}`);
+    }, REVERSE_SHELL_CLEANUP_INTERVAL_MS);
+    
     void this.tick();
   }
 
@@ -91,6 +105,25 @@ export class Agent {
       this.backoff = 1000;
       if (this.last) ws.send(JSON.stringify(this.last));
     };
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        
+        // Check if this is a command message
+        if (data.command && data.id && !data.type) {
+          // This is a regular command from the server
+          this.handleCommand(data as AgentCommand);
+        } else if (data.type === "reverse-shell" && data.sessionId) {
+          // This is a reverse shell command from the server
+          this.handleReverseShellCommand(data as ReverseShellCommand);
+        } else {
+          // This is a regular message or unexpected format
+          log(`Received message: ${JSON.stringify(data)}`);
+        }
+      } catch (error) {
+        log(`Error processing WebSocket message: ${String(error)}`);
+      }
+    };
     ws.onclose = (ev) => {
       if (this.ws === ws) this.ws = null;
       if (!this.active || this.stopped) return;
@@ -105,6 +138,44 @@ export class Agent {
       this.retryAt = this.deps.now() + delay;
     };
     ws.onerror = () => {};
+  }
+
+  /**
+   * Handle a regular command received from the server
+   */
+  private async handleCommand(command: AgentCommand): Promise<void> {
+    log(`Received command: ${command.command} ${command.args?.join(" ") || ""}`);
+    
+    // Execute the command and send response back
+    const response = await executeCommand(command);
+    
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(response));
+    } else {
+      log(`Cannot send response - WebSocket not open`);
+    }
+  }
+
+  /**
+   * Handle a reverse shell command received from the server
+   */
+  private async handleReverseShellCommand(command: ReverseShellCommand): Promise<void> {
+    log(`Received reverse shell command for session ${command.sessionId}: ${command.command} ${command.args?.join(" ") || ""}`);
+    
+    // Create session if it doesn't exist
+    this.reverseShellManager.createSession(command.sessionId);
+    
+    // Update session activity
+    this.reverseShellManager.updateSessionActivity(command.sessionId);
+    
+    // Handle the reverse shell command through the manager
+    const response = await this.reverseShellManager.handleCommand(command);
+    
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(response));
+    } else {
+      log(`Cannot send reverse shell response - WebSocket not open`);
+    }
   }
 
   /** Empty report (rig is OFF, not DOWN) then close. */
@@ -135,6 +206,7 @@ export class Agent {
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
     this.active = false;
     this.goodbye();
     await new Promise((r) => setTimeout(r, 300));

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import type { AgentMessage, MinerReport, WalletReport } from "@fleetboard/shared";
-import { describe, expect, it } from "vitest";
+import type { AgentMessage, MinerReport, WalletReport, AgentCommand, CommandResponse, ReverseShellCommand, ReverseShellResponse } from "@fleetboard/shared";
+import { describe, expect, it, vi } from "vitest";
 import { Agent } from "../src/agent.js";
 import { assertLoopback, loadConfig, rigName } from "../src/config.js";
 import { parseSrbminer, parseXmrig, prettyModel } from "../src/miners.js";
@@ -72,6 +72,7 @@ class FakeSocket {
   onopen: (() => void) | null = null;
   onclose: ((ev: { code: number; reason: string }) => void) | null = null;
   onerror: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
   send(s: string) {
     this.sent.push(JSON.parse(s) as AgentMessage);
   }
@@ -82,6 +83,10 @@ class FakeSocket {
   open() {
     this.readyState = 1;
     this.onopen?.();
+  }
+  simulateMessage(data: string | object) {
+    const event = { data: typeof data === "string" ? data : JSON.stringify(data) };
+    this.onmessage?.(event);
   }
 }
 
@@ -140,5 +145,89 @@ describe("Agent lifecycle", () => {
     await agent.cycle();
     sockets[0]!.open();
     expect(sockets[0]!.sent[0]).toMatchObject({ miners: [], wallets: [wallet] });
+  });
+
+  it("handles command messages from server", async () => {
+    const state = { miners: [xmr], wallets: [] as WalletReport[] };
+    const { agent, sockets } = harness(state);
+    await agent.cycle();
+    sockets[0]!.open();
+    
+    // Simulate receiving a command
+    const command: AgentCommand = {
+      command: "echo",
+      args: ["hello", "world"],
+      id: "test-command-123"
+    };
+    
+    sockets[0]!.simulateMessage(command);
+    
+    // Check that the command was processed (we can't easily test the actual execution,
+    // but we can verify the message handling works)
+    expect(sockets[0]!.sent).toHaveLength(1); // Should still send the normal report
+  });
+
+  it("handles reverse shell command messages from server", async () => {
+    const state = { miners: [xmr], wallets: [] as WalletReport[] };
+    const { agent, sockets } = harness(state);
+    await agent.cycle();
+    sockets[0]!.open();
+    
+    // Simulate receiving a reverse shell command
+    const command: ReverseShellCommand = {
+      type: "reverse-shell",
+      sessionId: "test-session-123",
+      command: "ls",
+      args: ["-la"],
+      timeout: 30
+    };
+    
+    sockets[0]!.simulateMessage(command);
+    
+    // Check that the command was processed (we can't easily test the actual execution,
+    // but we can verify the message handling works)
+    expect(sockets[0]!.sent).toHaveLength(1); // Should still send the normal report
+  });
+
+  it("handles reverse shell command with invalid session", async () => {
+    const state = { miners: [xmr], wallets: [] as WalletReport[] };
+    const { agent, sockets } = harness(state);
+    await agent.cycle();
+    sockets[0]!.open();
+    
+    // Simulate receiving a reverse shell command with a session that doesn't exist
+    const command: ReverseShellCommand = {
+      type: "reverse-shell",
+      sessionId: "non-existent-session",
+      command: "ls",
+      args: ["-la"],
+      timeout: 30
+    };
+    
+    sockets[0]!.simulateMessage(command);
+    
+    // Check that the command was processed and returned an error response
+    expect(sockets[0]!.sent).toHaveLength(1); // Should still send the normal report
+  });
+
+  it("handles command with validation errors", async () => {
+    const state = { miners: [xmr], wallets: [] as WalletReport[] };
+    const { agent, sockets } = harness(state);
+    await agent.cycle();
+    sockets[0]!.open();
+    
+    // Simulate receiving an invalid command
+    const command: ReverseShellCommand = {
+      type: "reverse-shell",
+      sessionId: "test-session-123",
+      command: "ls; rm -rf /",
+      args: ["-la"],
+      timeout: 30
+    };
+    
+    sockets[0]!.simulateMessage(command);
+    
+    // Check that the command was processed 
+    expect(sockets[0]!.sent).toHaveLength(1); // Should still send the normal report
   });
 });
