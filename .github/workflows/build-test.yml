@@ -1,0 +1,49 @@
+name: Build and Test Fleetboard
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        registry-url: 'https://registry.npmjs.org/'
+        
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 12.14.0
+        registry-url: 'https://registry.npmjs.org/'
+        
+    - name: Install dependencies
+      run: pnpm install
+      
+    - name: Build project
+      run: pnpm run build
+      
+    - name: Run tests
+      run: pnpm run test
+      
+    - name: Run linting
+      run: pnpm run lint
+      
+    - name: Create Release Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: Fleetboard-Release
+        path: |
+          packages/agent/dist/
+          packages/shared/dist/
+          package.json
+          README.md

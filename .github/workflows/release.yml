@@ -1,4 +1,5 @@
 name: Release
+
 on:
   push:
     tags:
@@ -32,6 +33,9 @@ jobs:
       - name: Test project
         run: pnpm run test
 
+      - name: Run linting
+        run: pnpm run lint
+
       - name: Publish to npm
         run: |
           npm config set //registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}
@@ -46,5 +50,11 @@ jobs:
         with:
           tag_name: ${{ github.ref }}
           release_name: Release ${{ github.ref }}
+          body: |
+            See the [CHANGELOG](CHANGELOG.md) for details.
+            
+            **Files included:**
+            - packages/agent/dist/
+            - packages/shared/dist/
           draft: false
           prerelease: false

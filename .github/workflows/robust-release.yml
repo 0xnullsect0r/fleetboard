@@ -1,0 +1,76 @@
+name: Robust Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org/'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+          registry-url: 'https://registry.npmjs.org/'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check package versions
+        run: |
+          echo "Checking package versions..."
+          echo "Agent version: $(jq -r '.version' packages/agent/package.json)"
+          echo "Shared version: $(jq -r '.version' packages/shared/package.json)"
+
+      - name: Build project
+        run: |
+          echo "Building project..."
+          pnpm run build
+          echo "Build completed successfully"
+
+      - name: Run tests
+        run: |
+          echo "Running tests..."
+          pnpm run test
+          echo "Tests completed successfully"
+
+      - name: Run type checking
+        run: |
+          echo "Running type checking..."
+          pnpm run typecheck
+          echo "Type checking completed successfully"
+
+      - name: Publish to npm
+        run: |
+          echo "Publishing to npm..."
+          npm config set //registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}
+          npm publish
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Create Release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref }}
+          release_name: Release ${{ github.ref }}
+          body: |
+            See the [CHANGELOG](CHANGELOG.md) for details.
+            
+            **Files included:**
+            - packages/agent/dist/
+            - packages/shared/dist/
+          draft: false
+          prerelease: false
